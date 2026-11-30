@@ -21,7 +21,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use crate::{ApiError, AppState, admin::Session};
+use crate::{ApiError, AppState, auth::AdminSession};
 
 const REPLAY_LIMIT: usize = 128 * 1024 * 1024;
 
@@ -118,7 +118,7 @@ impl Calculator {
 
 pub async fn handle(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Json(report): Json<Report>,
 ) -> Result<Json<Value>, ApiError> {
     let _permit = acquire_slot(&state)?;
@@ -127,7 +127,7 @@ pub async fn handle(
 
 pub async fn handle_replay(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<Value>, ApiError> {

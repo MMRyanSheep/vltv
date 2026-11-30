@@ -1,5 +1,6 @@
 import { ArrowLeft, ChartPie, Clapperboard } from "lucide-react";
 import Link from "next/link";
+import { Discussion } from "@/components/comments/discussion";
 import { EventMatchup } from "@/components/event-matchup";
 import { MatchRadar } from "@/components/match-radar";
 import { MapThumbnail } from "@/components/presentation";
@@ -15,7 +16,7 @@ import "../../../events.css";
 export const metadata = { title: "赛事比赛详情" };
 
 export default async function SeriesPage({ params, searchParams }: PageProps<"/events/[id]/matches/[seriesId]">) {
-  const [{ id, seriesId }, { map }] = await Promise.all([params, searchParams]);
+  const [{ id, seriesId }, { map, commentsBefore }] = await Promise.all([params, searchParams]);
   const href = seriesHref({ event_id: id, series_id: seriesId });
   const [series, mapCatalog] = await Promise.all([readArchive<SeriesDetail>(href), readMapCatalog()]);
   const selected = series.maps.find(({ slot }) => String(slot) === map);
@@ -81,5 +82,6 @@ export default async function SeriesPage({ params, searchParams }: PageProps<"/e
       <MatchRadar key={selected?.slot ?? "all"} players={stats.players} rounds={stats.rounds}
         roundCount={stats.round_count} playerRoundCounts={combined?.roundCounts} teamNames={names} />
     </> : showLotusScoreboard ? <LotusScoreboard /> : <p className="panel empty-inline">暂无回放</p>}
+    <Discussion target={{ kind: "series", id: seriesId }} href={selected ? `${href}?map=${selected.slot}` : href} before={commentsBefore} />
   </div>;
 }

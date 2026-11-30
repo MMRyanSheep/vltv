@@ -4,6 +4,7 @@ import { ArrowUp, CalendarDays, LayoutGrid, Shield, Trophy, UserRound, UsersRoun
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { createContext, Suspense, useContext, useState } from "react";
+import { userHref } from "@/lib/account-links";
 
 const PlayedDatesContext = createContext(false);
 
@@ -57,11 +58,13 @@ function CurrentBar({ pathname, playedDates, onToggle }: {
     playedDates={playedDates} onToggle={onToggle} />;
 }
 
-export function Shell({ children }: { children: React.ReactNode }) {
+export function Shell({ children, viewer }: { children: React.ReactNode; viewer: { account_id: string; is_admin: boolean } | null }) {
   const pathname = usePathname();
   const [playedDates, setPlayedDates] = useState(false);
   const archive = pathname === "/" || pathname.startsWith("/matches/") || pathname.startsWith("/players/") ||
     pathname === "/events" || pathname.startsWith("/events/") || pathname === "/teams" || pathname.startsWith("/teams/");
+  const accountHref = viewer ? userHref(viewer.account_id) : "/login";
+  const accountLabel = viewer ? "个人主页" : "登录";
   return <div className="shell">
     <header className="site-header">
       <div className="topbar">
@@ -73,9 +76,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <nav className="main-nav" aria-label="主频道">
             <Link className="nav-link" href="/" aria-current={archive ? "true" : undefined}>战绩档案</Link>
           </nav>
-          <Link href="/admin" className="admin-entry" aria-label="管理登录" prefetch={false} aria-current={pathname === "/admin" ? "page" : undefined}>
-            <UserRound size={16} aria-hidden="true" /><span>管理登录</span>
-          </Link>
+          <div className="account-nav">
+            <Link href={accountHref} className="account-entry" aria-label={accountLabel} prefetch={false} aria-current={pathname === accountHref ? "page" : undefined}>
+              <UserRound size={16} aria-hidden="true" /><span>{accountLabel}</span>
+            </Link>
+            {viewer?.is_admin && <Link href="/admin" className="account-entry" aria-label="管理后台" prefetch={false}
+              aria-current={pathname === "/admin" ? "page" : undefined}>
+              <Shield size={16} aria-hidden="true" /><span>管理后台</span>
+            </Link>}
+          </div>
         </div>
       </div>
       <Suspense fallback={<SecondaryBar section="" />}>

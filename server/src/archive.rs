@@ -60,8 +60,11 @@ pub async fn player_profile(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Value>
              'player_id', u.player_id,
              'display_name', u.display_name,
              'avatar_version', u.avatar_version,
-             'matches', jsonb_agg(to_jsonb(m) || (to_jsonb(p) - 'player_id' - 'match_id' - 'has_scoreboard_kd')
-                                  ORDER BY COALESCE(m.played_at, m.imported_at) DESC, m.match_id),
+             'account', (SELECT jsonb_build_object('account_id', a.account_id, 'nickname', a.nickname)
+                         FROM accounts a WHERE a.player_id = u.player_id),
+             'matches', COALESCE(jsonb_agg(to_jsonb(m) || (to_jsonb(p) - 'player_id' - 'match_id' - 'has_scoreboard_kd')
+                                  ORDER BY COALESCE(m.played_at, m.imported_at) DESC, m.match_id)
+                                  FILTER (WHERE m.match_id IS NOT NULL), '[]'),
              'series', COALESCE((
                  SELECT jsonb_agg(to_jsonb(s) - 'veto' ORDER BY s.starts_at DESC, s.series_id)
                  FROM event_schedule s
@@ -72,8 +75,8 @@ pub async fn player_profile(db: &PgPool, id: Uuid) -> sqlx::Result<Option<Value>
                  )
              ), '[]')
            )
-           FROM players u JOIN match_players p USING (player_id)
-                          JOIN match_summary m USING (match_id)
+           FROM players u LEFT JOIN match_players p USING (player_id)
+                          LEFT JOIN match_summary m USING (match_id)
            WHERE u.player_id = $1
            GROUP BY u.player_id"#,
     )

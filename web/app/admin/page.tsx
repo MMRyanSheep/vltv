@@ -1,15 +1,19 @@
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
-import { cookies } from "next/headers";
+import { forbidden, redirect } from "next/navigation";
 import { ImportForm } from "@/components/import-form";
 import { readMapCatalog } from "@/lib/api";
 import { agent, catalogImage, mapCodes, mapInfo } from "@/lib/catalog";
 import type { WeeklyReview } from "@/lib/weekly-player";
-import { saveImage, saveName, signOut } from "./actions";
-import { Entries, ImageForm, Login, NameForm, type Entry } from "./controls";
+import { loginHref } from "@/lib/account-links";
+import { currentViewer } from "@/lib/auth";
+import { signOut } from "@/app/account/actions";
+import { saveImage, saveName } from "./actions";
+import { AccountsPanel } from "./accounts-panel";
+import { Entries, ImageForm, NameForm, type Entry } from "./controls";
 import { EventsPanel } from "./events-panel";
 import type { EventManagement } from "@/lib/events";
-import { adminRequest, sessionCookie } from "./session";
+import { adminRequest } from "./session";
 import { WeeklyPlayerReview } from "./weekly-player-review";
 import "./admin.css";
 
@@ -21,29 +25,34 @@ const tabs = [
   { id: "weekly", label: "每周最佳选手" },
   { id: "events", label: "赛事" },
   { id: "import", label: "导入比赛" },
+  { id: "users", label: "用户" },
 ] as const;
 
 export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
-  if (!(await cookies()).has(sessionCookie)) return <Login />;
-
   const query = await searchParams;
   const { tab, edit } = query;
   const section = tabs.find(({ id }) => id === tab) ?? tabs[0];
   const href = `/admin?tab=${section.id}`;
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (typeof value === "string") params.set(key, value);
+  const destination = params.size ? `/admin?${params}` : "/admin";
+  const viewer = await currentViewer();
+  if (!viewer) redirect(loginHref(destination));
+  if (!viewer.is_admin) forbidden();
   const needsPlayers = section.id === "players" || section.id === "weekly";
   const [response, weeklyResponse] = await Promise.all([
-    adminRequest(needsPlayers ? "/admin/players" : section.id === "events" ? "/admin/events" : "/admin/session"),
+    needsPlayers ? adminRequest("/admin/players") : section.id === "events" ? adminRequest("/admin/events") : null,
     section.id === "weekly" ? adminRequest("/admin/player-of-the-week") : null,
   ]);
-  if (response.status === 401 || response.status === 503) return <Login />;
-  if (!response.ok) throw new Error("Admin API request failed");
-  if (weeklyResponse?.status === 401 || weeklyResponse?.status === 503) return <Login />;
+  if (response?.status === 401 || weeklyResponse?.status === 401) redirect(loginHref(destination));
+  if (response?.status === 403 || weeklyResponse?.status === 403) forbidden();
+  if (response && !response.ok) throw new Error("Admin API request failed");
   if (weeklyResponse && !weeklyResponse.ok) throw new Error("Weekly candidates request failed");
   const weekly: WeeklyReview | null = weeklyResponse ? await weeklyResponse.json() : null;
-  const events: EventManagement | null = section.id === "events" ? await response.json() : null;
+  const events: EventManagement | null = section.id === "events" && response ? await response.json() : null;
 
   let entries: Entry[] = [];
-  if (needsPlayers) {
+  if (needsPlayers && response) {
     const players = await response.json() as {
       player_id: string; agent_id: string | null; display_name: string | null; avatar_version: string | null;
     }[];
@@ -77,7 +86,8 @@ export default async function AdminPage({ searchParams }: PageProps<"/admin">) {
           aria-current={section.id === id ? "page" : undefined}>{label}</Link>)}
       </nav>
       <div className="admin-content">
-        {section.id === "import" ? <ImportForm /> : events ? <EventsPanel data={events} query={query} /> : weekly ?
+        {section.id === "users" ? <AccountsPanel query={query} />
+        : section.id === "import" ? <ImportForm /> : events ? <EventsPanel data={events} query={query} /> : weekly ?
           <WeeklyPlayerReview key={JSON.stringify([weekly.week_start, weekly.selection])} players={entries} weekly={weekly} />
         : selected && (section.id === "players" || section.id === "maps") ? <>
           <Link href={href} className="admin-back"><ArrowLeft size={15} aria-hidden="true" />{section.label}</Link>

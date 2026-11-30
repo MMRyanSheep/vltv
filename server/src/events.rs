@@ -10,7 +10,7 @@ use serde_json::Value;
 use sqlx::postgres::PgQueryResult;
 use uuid::Uuid;
 
-use crate::{ApiError, AppState, admin::Session};
+use crate::{ApiError, AppState, auth::AdminSession};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -105,7 +105,7 @@ async fn series(
     .ok_or_else(missing)
 }
 
-async fn management(State(state): State<AppState>, _: Session) -> Result<Json<Value>, ApiError> {
+async fn management(State(state): State<AppState>, _: AdminSession) -> Result<Json<Value>, ApiError> {
     Ok(Json(sqlx::query_scalar(
         r#"SELECT jsonb_build_object(
             'events', COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY name, event_id) FROM events e), '[]'),
@@ -238,7 +238,7 @@ fn changed(result: Result<PgQueryResult, sqlx::Error>) -> Result<StatusCode, Api
 
 async fn create_event(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Json(input): Json<EventInput>,
 ) -> Result<Json<Uuid>, ApiError> {
     Ok(Json(
@@ -252,7 +252,7 @@ async fn create_event(
 
 async fn update_event(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
     Json(input): Json<EventInput>,
 ) -> Result<StatusCode, ApiError> {
@@ -268,7 +268,7 @@ async fn update_event(
 
 async fn save_placement(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path((event_id, team_id)): Path<(Uuid, Uuid)>,
     Json(input): Json<PlacementInput>,
 ) -> Result<StatusCode, ApiError> {
@@ -307,7 +307,7 @@ async fn save_placement(
 
 async fn delete_event(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     changed(
@@ -320,7 +320,7 @@ async fn delete_event(
 
 async fn create_team(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Json(input): Json<TeamInput>,
 ) -> Result<Json<Uuid>, ApiError> {
     Ok(Json(
@@ -335,7 +335,7 @@ async fn create_team(
 
 async fn update_team(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
     Json(input): Json<TeamInput>,
 ) -> Result<StatusCode, ApiError> {
@@ -351,7 +351,7 @@ async fn update_team(
 
 async fn delete_team(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode, ApiError> {
     changed(
@@ -364,7 +364,7 @@ async fn delete_team(
 
 async fn create_series(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(event_id): Path<Uuid>,
     Json(input): Json<SeriesInput>,
 ) -> Result<Json<Uuid>, ApiError> {
@@ -373,7 +373,7 @@ async fn create_series(
 
 async fn update_series(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path((event_id, id)): Path<(Uuid, Uuid)>,
     Json(input): Json<SeriesInput>,
 ) -> Result<StatusCode, ApiError> {
@@ -383,7 +383,7 @@ async fn update_series(
 
 async fn delete_series(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path((event_id, id)): Path<(Uuid, Uuid)>,
 ) -> Result<StatusCode, ApiError> {
     changed(

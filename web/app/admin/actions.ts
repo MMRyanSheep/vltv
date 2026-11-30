@@ -1,35 +1,26 @@
 "use server";
 
-import { cookies, headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { adminRequest, sessionCookie } from "./session";
+import { userHref } from "@/lib/account-links";
+import { responseError as errorMessage } from "@/lib/auth";
+import { adminRequest } from "./session";
 
-async function errorMessage(response: Response | null, fallback: string): Promise<string> {
-  if (!response) return "无法连接战绩服务";
-  const data = await response.json().catch(() => null);
-  return typeof data?.error === "string" ? data.error : fallback;
-}
-
-export async function signIn(_error: string, form: FormData) {
-  const response = await adminRequest("/admin/session", {
-    method: "POST",
-    body: JSON.stringify({ username: form.get("username"), password: form.get("password") }),
+export async function updateAccount(id: string, section: "role" | "player", role: { is_admin: boolean } | null,
+  _state: { error?: string; saved?: boolean }, form: FormData): Promise<{ error?: string; saved?: boolean }> {
+  const playerId = form.get("player_id");
+  if (section === "player" && typeof playerId !== "string") return { error: "请选择选手" };
+  const response = await adminRequest(`/admin/accounts/${encodeURIComponent(id)}/${section}`, {
+    method: "PATCH", body: JSON.stringify(section === "role" ? role : { player_id: playerId || null }),
   }).catch(() => null);
-  if (!response?.ok) return errorMessage(response, "登录失败");
-  const { token, max_age } = await response.json() as { token: string; max_age: number };
-  const origin = (await headers()).get("origin");
-  (await cookies()).set(sessionCookie, token, {
-    httpOnly: true, secure: !origin?.startsWith("http://"), sameSite: "lax", path: "/admin", maxAge: max_age,
-  });
-  redirect("/admin");
-}
-
-export async function signOut() {
-  const response = await adminRequest("/admin/session", { method: "DELETE" }).catch(() => null);
-  if (response && ![204, 401, 503].includes(response.status)) throw new Error("Admin sign-out failed");
-  (await cookies()).set(sessionCookie, "", { path: "/admin", maxAge: 0 });
-  redirect("/admin");
+  if (response?.status === 401) redirect(`/admin?tab=users&edit=${encodeURIComponent(id)}`);
+  if (!response?.ok) return { error: await errorMessage(response, "用户更新失败") };
+  revalidatePath("/admin");
+  if (section === "player") {
+    revalidatePath(userHref(id));
+    revalidatePath("/players/[id]", "page");
+  }
+  return { saved: true };
 }
 
 export async function saveName(tab: "players" | "maps", id: string, _error: string, form: FormData) {

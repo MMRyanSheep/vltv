@@ -1,16 +1,18 @@
 import { ArrowLeft, ChartNoAxesColumnIncreasing, Crosshair, Trophy, Zap } from "lucide-react";
 import Link from "next/link";
+import { Discussion } from "@/components/comments/discussion";
 import { AgentAvatar } from "@/components/presentation";
 import { PlayerStats } from "@/components/player-stats";
 import { readArchive, readMapCatalog } from "@/lib/api";
 import { averageRating, dateKey, dateLabel, formatRating, matchTime, resultFor, score, type Profile } from "@/lib/archive";
 import { agent, mapInfo, playerName } from "@/lib/catalog";
+import { userHref } from "@/lib/account-links";
 import "../../events/events.css";
 
 export const metadata = { title: "选手主页" };
 
-export default async function ProfilePage({ params }: PageProps<"/players/[id]">) {
-  const { id } = await params;
+export default async function ProfilePage({ params, searchParams }: PageProps<"/players/[id]">) {
+  const [{ id }, { commentsBefore }] = await Promise.all([params, searchParams]);
   const [profile, mapCatalog] = await Promise.all([
     readArchive<Profile>(`/players/${encodeURIComponent(id)}`), readMapCatalog(),
   ]);
@@ -37,6 +39,9 @@ export default async function ProfilePage({ params }: PageProps<"/players/[id]">
           <h1>{playerName({ ...profile, agent_id: latest?.agent_id ?? "" })}</h1>
           <p className="profile-meta" title={profile.player_id}><span className="mono">#{profile.player_id.slice(0, 8)}</span>
             {latest && <> · 最近使用 {hero.name}</>}</p>
+          {profile.account && <Link className="community-link" href={userHref(profile.account.account_id)}>
+            个人主页 · {profile.account.nickname}
+          </Link>}
         </div>
       </div>
     </section>
@@ -45,6 +50,7 @@ export default async function ProfilePage({ params }: PageProps<"/players/[id]">
         <a href="#player-summary">选手概况</a>
         <a href="#player-agents">特工数据</a>
         <a href="#player-matches">比赛数据</a>
+        <a href="#comments">评论</a>
       </nav>
     </div>
     {profile.matches.length > 0 && <section className="panel recent-panel" id="player-summary" aria-labelledby="recent-title">
@@ -66,5 +72,6 @@ export default async function ProfilePage({ params }: PageProps<"/players/[id]">
       </div>)}
     </section>
     <PlayerStats key={id} matches={profile.matches} series={profile.series} mapCatalog={mapCatalog} today={dateKey(new Date().toISOString())} />
+    <Discussion target={{ kind: "player", id }} href={`/players/${encodeURIComponent(id)}`} before={commentsBefore} />
   </>;
 }

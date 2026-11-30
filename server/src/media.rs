@@ -13,7 +13,7 @@ use image::{ImageFormat, ImageReader, Limits};
 use ring::digest::{SHA256, digest};
 use uuid::Uuid;
 
-use crate::{ApiError, AppState, admin::Session};
+use crate::{ApiError, AppState, auth::AdminSession};
 
 const IMAGE_BYTES: usize = 5 * 1024 * 1024;
 
@@ -70,7 +70,7 @@ async fn validate(bytes: Bytes) -> Result<(&'static str, Bytes), ApiError> {
 
 async fn save_avatar(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
     bytes: Bytes,
 ) -> Result<StatusCode, ApiError> {
@@ -90,7 +90,7 @@ async fn save_avatar(
 
 async fn save_map_image(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<String>,
     bytes: Bytes,
 ) -> Result<StatusCode, ApiError> {
@@ -123,7 +123,7 @@ async fn avatar(State(state): State<AppState>, Path(id): Path<Uuid>) -> Result<R
 
 async fn save_team_logo(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
     bytes: Bytes,
 ) -> Result<StatusCode, ApiError> {

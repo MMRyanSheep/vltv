@@ -1,6 +1,7 @@
 import { ArrowLeft, CalendarDays, LayoutList } from "lucide-react";
 import Link from "next/link";
 import { cache } from "react";
+import { Discussion } from "@/components/comments/discussion";
 import { TeamLogo } from "@/components/event-matchup";
 import { TeamOverview } from "@/components/team-overview";
 import { TeamSchedule } from "@/components/team-schedule";
@@ -19,7 +20,7 @@ export async function generateMetadata({ params }: PageProps<"/teams/[id]">) {
 }
 
 export default async function TeamPage({ params, searchParams }: PageProps<"/teams/[id]">) {
-  const [{ id }, { tab }] = await Promise.all([params, searchParams]);
+  const [{ id }, { tab, commentsBefore }] = await Promise.all([params, searchParams]);
   const href = teamHref(id);
   const schedule = tab === "schedule";
   const [{ team, events, series, maps }, catalog] = await Promise.all([readTeam(id), schedule ? {} : readMapCatalog()]);
@@ -37,5 +38,6 @@ export default async function TeamPage({ params, searchParams }: PageProps<"/tea
     </nav>
     {schedule ? <TeamSchedule key={id} series={series} events={events} />
       : <TeamOverview key={id} maps={maps} series={series} events={events} catalog={catalog} />}
+    <Discussion target={{ kind: "team", id }} href={schedule ? `${href}?tab=schedule` : href} before={commentsBefore} />
   </article>;
 }

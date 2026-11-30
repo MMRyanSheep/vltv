@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{ApiError, AppState, admin::Session};
+use crate::{ApiError, AppState, auth::AdminSession};
 
 pub async fn current(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let selection = sqlx::query_scalar(
@@ -39,7 +39,7 @@ pub async fn current(State(state): State<AppState>) -> Result<Json<Value>, ApiEr
 
 pub async fn candidates(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
 ) -> Result<Json<Value>, ApiError> {
     let Json(mut weekly) = current(State(state.clone())).await?;
     let stats: Value = sqlx::query_scalar(
@@ -103,7 +103,7 @@ pub struct Selection {
 
 pub async fn update(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Json(input): Json<Option<Selection>>,
 ) -> Result<StatusCode, ApiError> {
     let Some(input) = input else {

@@ -1,5 +1,7 @@
 mod admin;
 mod archive;
+mod auth;
+mod comments;
 mod events;
 mod import;
 mod media;
@@ -28,7 +30,7 @@ const IMPORT_LIMIT: usize = 8 * 1024 * 1024;
 #[derive(Clone)]
 struct AppState {
     db: PgPool,
-    admin: Option<Arc<admin::Admin>>,
+    auth: Arc<auth::Auth>,
     calculator: Arc<import::Calculator>,
     import_slots: Arc<Semaphore>,
     vrfkit: PathBuf,
@@ -72,6 +74,7 @@ async fn main() -> anyhow::Result<()> {
         .connect_with(database_options)
         .await?;
     sqlx::migrate!().run(&db).await?;
+    auth::bootstrap(&db).await?;
 
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let calculator = import::Calculator {
@@ -83,7 +86,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let state = AppState {
         db,
-        admin: admin::Admin::from_env()?.map(Arc::new),
+        auth: Arc::new(auth::Auth::default()),
         calculator: Arc::new(calculator),
         import_slots: Arc::new(Semaphore::new(1)),
         vrfkit: env::var_os("VRFKIT").map(PathBuf::from).unwrap_or_else(|| {
@@ -98,6 +101,8 @@ async fn main() -> anyhow::Result<()> {
 
     let app = Router::new()
         .merge(admin::routes())
+        .merge(auth::routes())
+        .merge(comments::routes())
         .merge(media::routes())
         .merge(events::routes())
         .route("/health", get(health))

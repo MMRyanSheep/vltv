@@ -41,7 +41,11 @@ export type Leader = PlayerIdentity & Pick<MatchPlayer, "agent_id" | "swingscore
   Pick<MatchSummary, "match_id" | "map_id">;
 export type Overview = { matches: MatchSummary[]; leaders: Leader[]; profiles: ProfileEntry[]; round_count: number };
 export type PlayerMatch = MatchSummary & Omit<MatchPlayer, keyof PlayerIdentity>;
-export type Profile = PlayerIdentity & { matches: PlayerMatch[]; series?: Series[] };
+export type Profile = PlayerIdentity & {
+  matches: PlayerMatch[];
+  series?: Series[];
+  account: { account_id: string; nickname: string } | null;
+};
 
 type ReplayState = { attackers_alive: number; defenders_alive: number };
 type EventType =

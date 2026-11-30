@@ -99,11 +99,12 @@ svg { flex: 0 0 auto; vertical-align: middle; }
   padding-inline: 12px; border-bottom: 2px solid transparent; font-weight: 600;
 }
 .main-nav .nav-link { font-size: 16px; }
-.main-nav :is(.nav-link:hover, .nav-link:focus-visible), .admin-entry:hover { background: var(--primary-hover); }
+.main-nav :is(.nav-link:hover, .nav-link:focus-visible), .account-entry:hover { background: var(--primary-hover); }
 .main-nav .nav-link[aria-current] { border-color: var(--text); background: var(--primary-active); }
 .topbar :focus-visible { outline-color: var(--text); }
-.admin-entry {
-  display: flex; align-items: center; gap: var(--space); min-height: 32px; margin-left: auto; padding-inline: var(--space);
+.account-nav { display: flex; gap: var(--space); margin-left: auto; }
+.account-entry {
+  display: flex; align-items: center; gap: var(--space); min-height: 32px; padding-inline: var(--space);
   border-radius: var(--radius); white-space: nowrap; font-size: 12px;
 }
 .secondary-nav .nav-link { color: var(--soft); font-size: 14px; font-weight: 400; }
@@ -508,7 +509,7 @@ a.spotlight-name:hover { text-decoration: underline; }
 }
 
 @media (max-width: 360px) {
-  .admin-entry span { display: none; }
+  .account-entry span { display: none; }
   .calendar-day small { font-size: 11px; }
   .match-row { grid-template-columns: 43px minmax(0, 1fr) 60px 44px 12px; }
   .history-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) 43px 40px 51px 12px; }

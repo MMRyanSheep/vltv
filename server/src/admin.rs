@@ -1,183 +1,174 @@
-use std::{
-    collections::HashMap,
-    env,
-    sync::Mutex,
-    time::{Duration, Instant},
-};
-
-use anyhow::{Context, anyhow, ensure};
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, Path, State},
-    http::{StatusCode, header::AUTHORIZATION, request::Parts},
+    extract::{Path, Query, State},
+    http::StatusCode,
     routing::{get, patch},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use ring::{
-    hmac,
-    rand::{SecureRandom, SystemRandom},
-};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{ApiError, AppState};
-
-const SESSION_SECONDS: u64 = 8 * 60 * 60;
-
-#[derive(Default)]
-struct Sessions {
-    tokens: HashMap<String, Instant>,
-    failures: Vec<Instant>,
-}
-
-pub struct Admin {
-    username: String,
-    key: hmac::Key,
-    password_tag: hmac::Tag,
-    sessions: Mutex<Sessions>,
-}
-
-impl Admin {
-    pub fn from_env() -> anyhow::Result<Option<Self>> {
-        let username = env::var_os("VLTV_ADMIN_USER");
-        let password = env::var_os("VLTV_ADMIN_PASSWORD");
-        if username.is_none() && password.is_none() {
-            return Ok(None);
-        }
-        let username = env::var("VLTV_ADMIN_USER").context("Set VLTV_ADMIN_USER")?;
-        let password = env::var("VLTV_ADMIN_PASSWORD").context("Set VLTV_ADMIN_PASSWORD")?;
-        ensure!(
-            !username.trim().is_empty(),
-            "VLTV_ADMIN_USER must not be empty"
-        );
-        ensure!(
-            !password.trim().is_empty(),
-            "VLTV_ADMIN_PASSWORD must not be empty"
-        );
-        let key = hmac::Key::generate(hmac::HMAC_SHA256, &SystemRandom::new())
-            .map_err(|_| anyhow!("Could not initialize admin authentication"))?;
-        let password_tag = hmac::sign(&key, password.as_bytes());
-        Ok(Some(Self {
-            username,
-            key,
-            password_tag,
-            sessions: Mutex::default(),
-        }))
-    }
-
-    fn sessions(&self) -> Result<std::sync::MutexGuard<'_, Sessions>, ApiError> {
-        self.sessions.lock().map_err(ApiError::internal)
-    }
-}
-
-fn configured(state: &AppState) -> Result<&Admin, ApiError> {
-    state
-        .admin
-        .as_deref()
-        .ok_or_else(|| ApiError(StatusCode::SERVICE_UNAVAILABLE, "管理员账号尚未配置".into()))
-}
-
-pub(super) struct Session(String);
-
-impl FromRequestParts<AppState> for Session {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, ApiError> {
-        let admin = configured(state)?;
-        let token = parts
-            .headers
-            .get(AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "))
-            .filter(|token| token.len() == 43);
-        if let Some(token) = token {
-            if admin
-                .sessions()?
-                .tokens
-                .get(token)
-                .is_some_and(|expiry| *expiry > Instant::now())
-            {
-                return Ok(Self(token.into()));
-            }
-        }
-        Err(ApiError(StatusCode::UNAUTHORIZED, "请重新登录".into()))
-    }
-}
+use crate::{ApiError, AppState, auth::AdminSession};
 
 pub fn routes() -> Router<AppState> {
     Router::new()
-        .route(
-            "/admin/session",
-            get(check_session).post(login).delete(logout),
-        )
+        .route("/admin/accounts", get(accounts))
+        .route("/admin/accounts/{id}", get(account))
+        .route("/admin/accounts/{id}/role", patch(update_role))
+        .route("/admin/accounts/{id}/player", patch(update_binding))
         .route("/admin/players", get(players))
         .route("/admin/players/{id}", patch(update_player))
         .route("/maps", get(maps))
         .route("/admin/maps", patch(update_map))
 }
 
-#[derive(Deserialize)]
-struct Credentials {
+#[derive(Serialize, sqlx::FromRow)]
+struct Account {
+    account_id: Uuid,
     username: String,
-    password: String,
+    nickname: String,
+    is_admin: bool,
+    is_bootstrap: bool,
+    player_id: Option<Uuid>,
 }
 
-async fn login(
-    State(state): State<AppState>,
-    Json(credentials): Json<Credentials>,
-) -> Result<Json<Value>, ApiError> {
-    let admin = configured(&state)?;
-    let mut sessions = admin.sessions()?;
-    let now = Instant::now();
-    sessions
-        .failures
-        .retain(|failure| now.duration_since(*failure) < Duration::from_secs(60));
-    if sessions.failures.len() >= 5 {
-        return Err(ApiError(
-            StatusCode::TOO_MANY_REQUESTS,
-            "尝试次数过多，请稍后重试".into(),
-        ));
-    }
-    if credentials.username != admin.username
-        || hmac::verify(
-            &admin.key,
-            credentials.password.as_bytes(),
-            admin.password_tag.as_ref(),
-        )
-        .is_err()
-    {
-        sessions.failures.push(now);
-        return Err(ApiError(
-            StatusCode::UNAUTHORIZED,
-            "用户名或密码错误".into(),
-        ));
-    }
-    let mut bytes = [0; 32];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| ApiError::internal("Could not generate admin session"))?;
-    let token = URL_SAFE_NO_PAD.encode(bytes);
-    sessions.tokens.retain(|_, expiry| *expiry > now);
-    sessions
-        .tokens
-        .insert(token.clone(), now + Duration::from_secs(SESSION_SECONDS));
-    Ok(Json(json!({ "token": token, "max_age": SESSION_SECONDS })))
+#[derive(Deserialize)]
+struct AccountSearch {
+    q: Option<String>,
+    page: Option<u32>,
 }
 
-async fn logout(
+#[derive(Serialize)]
+struct AccountPage {
+    accounts: Vec<Account>,
+    has_more: bool,
+}
+
+async fn accounts(
     State(state): State<AppState>,
-    Session(token): Session,
+    _: AdminSession,
+    Query(search): Query<AccountSearch>,
+) -> Result<Json<AccountPage>, ApiError> {
+    const PAGE_SIZE: usize = 30;
+    let query: String = search
+        .q
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    let mut accounts = sqlx::query_as::<_, Account>(
+        "SELECT account_id, username, nickname, is_admin, is_bootstrap, player_id FROM accounts
+         WHERE strpos(lower(username), lower($1)) > 0 OR strpos(lower(nickname), lower($1)) > 0
+         ORDER BY username_key, account_id LIMIT $2 OFFSET $3",
+    )
+    .bind(query)
+    .bind(PAGE_SIZE as i64 + 1)
+    .bind(i64::from(search.page.unwrap_or(1).saturating_sub(1)) * PAGE_SIZE as i64)
+    .fetch_all(&state.db)
+    .await?;
+    let has_more = accounts.len() > PAGE_SIZE;
+    accounts.truncate(PAGE_SIZE);
+    Ok(Json(AccountPage { accounts, has_more }))
+}
+
+async fn account(
+    State(state): State<AppState>,
+    _: AdminSession,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Account>, ApiError> {
+    sqlx::query_as(
+        "SELECT account_id, username, nickname, is_admin, is_bootstrap, player_id FROM accounts WHERE account_id = $1",
+    )
+    .bind(id).fetch_optional(&state.db).await?.map(Json).ok_or_else(account_not_found)
+}
+
+fn account_not_found() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "找不到该用户".into())
+}
+
+#[derive(Deserialize)]
+struct Role {
+    is_admin: bool,
+}
+
+async fn update_role(
+    State(state): State<AppState>,
+    _: AdminSession,
+    Path(id): Path<Uuid>,
+    Json(role): Json<Role>,
 ) -> Result<StatusCode, ApiError> {
-    configured(&state)?.sessions()?.tokens.remove(&token);
+    let updated = sqlx::query("UPDATE accounts SET is_admin = $2 WHERE account_id = $1")
+        .bind(id)
+        .bind(role.is_admin)
+        .execute(&state.db)
+        .await
+        .map_err(|error| {
+            if error
+                .as_database_error()
+                .is_some_and(|e| e.is_check_violation())
+            {
+                ApiError(StatusCode::CONFLICT, "初始管理员必须保留管理权限".into())
+            } else {
+                error.into()
+            }
+        })?;
+    if updated.rows_affected() == 0 {
+        return Err(account_not_found());
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn check_session(_: Session) -> StatusCode {
-    StatusCode::NO_CONTENT
+#[derive(Deserialize)]
+struct Binding {
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    player_id: Option<Uuid>,
 }
 
-async fn players(State(state): State<AppState>, _: Session) -> Result<Json<Vec<Value>>, ApiError> {
+async fn update_binding(
+    State(state): State<AppState>,
+    _: AdminSession,
+    Path(id): Path<Uuid>,
+    Json(binding): Json<Binding>,
+) -> Result<StatusCode, ApiError> {
+    let updated = sqlx::query(
+        "UPDATE accounts SET player_id = $2 WHERE account_id = $1
+         AND ($2 IS NULL OR player_id IS NULL OR player_id = $2)",
+    )
+    .bind(id)
+    .bind(binding.player_id)
+    .execute(&state.db)
+    .await
+    .map_err(|error| match error.as_database_error() {
+        Some(error) if error.is_unique_violation() => ApiError(
+            StatusCode::CONFLICT,
+            "该选手已绑定到其他账号，请先解绑".into(),
+        ),
+        Some(error) if error.is_foreign_key_violation() => {
+            ApiError(StatusCode::NOT_FOUND, "找不到该选手".into())
+        }
+        _ => error.into(),
+    })?;
+    if updated.rows_affected() == 0 {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM accounts WHERE account_id = $1)")
+                .bind(id)
+                .fetch_one(&state.db)
+                .await?;
+        return Err(if exists {
+            ApiError(StatusCode::CONFLICT, "该账号已绑定选手，请先解绑".into())
+        } else {
+            account_not_found()
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn players(
+    State(state): State<AppState>,
+    _: AdminSession,
+) -> Result<Json<Vec<Value>>, ApiError> {
     let players = sqlx::query_scalar(
         r#"SELECT jsonb_build_object('player_id', p.player_id, 'display_name', p.display_name,
                                     'agent_id', latest.agent_id, 'avatar_version', p.avatar_version)
@@ -226,7 +217,7 @@ fn display_name(value: &str) -> Result<Option<&str>, ApiError> {
 
 async fn update_player(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Path(id): Path<Uuid>,
     Json(input): Json<Name>,
 ) -> Result<StatusCode, ApiError> {
@@ -249,7 +240,7 @@ struct MapName {
 
 async fn update_map(
     State(state): State<AppState>,
-    _: Session,
+    _: AdminSession,
     Json(input): Json<MapName>,
 ) -> Result<StatusCode, ApiError> {
     if input.id.trim().is_empty() || input.id.chars().any(char::is_control) {

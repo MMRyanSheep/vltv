@@ -3,25 +3,8 @@
 import { ChevronRight, ImageIcon, Search } from "lucide-react";
 import Link from "next/link";
 import { useActionState, useState } from "react";
-import { signIn } from "./actions";
 
 export type Entry = { id: string; name: string | null; fallback: string; image?: string };
-
-export function Login() {
-  const [error, submit, pending] = useActionState(signIn, "");
-  const [username, setUsername] = useState("");
-  return <section className="admin-login" aria-labelledby="admin-login-title">
-    <form action={submit} className="panel admin-form">
-      <h1 id="admin-login-title">管理员登录</h1>
-      <label>用户名<input name="username" autoComplete="username" required
-        value={username} onChange={(event) => setUsername(event.target.value)} /></label>
-      <label>密码<input name="password" type="password" autoComplete="current-password" required /></label>
-      {error && <p className="admin-error" role="alert">{error}</p>}
-      <button className="button button-primary" disabled={pending}>{pending ? "登录中…" : "登录"}</button>
-      <Link className="admin-back" href="/">返回战绩站</Link>
-    </form>
-  </section>;
-}
 
 export function Entries({ entries, href }: { entries: Entry[]; href: string }) {
   const [search, setSearch] = useState("");
