@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, Datelike, SecondsFormat};
-use parquet::record::Row;
+use parquet::record::{Field, Row};
 use serde::Deserialize;
 
 use crate::{
@@ -126,6 +126,8 @@ impl Evidence {
                 "actor_net_guid",
                 "group_path",
                 "field_name",
+                "bit_count",
+                "raw_bits",
                 "value_i64",
                 "value_f64",
                 "value_bool",
@@ -186,17 +188,15 @@ impl Evidence {
                 }
             }
             "TeamComponent" if group == "/Script/ShooterGame.BaseTeamState" => {
-                let component = row
-                    .u32("value_i64")
-                    .context("untyped BaseTeamState.TeamComponent; use the patched vrfkit")?;
+                let component = object_net_guid(&row)
+                    .context("invalid NetGUID for BaseTeamState.TeamComponent")?;
                 if component != 0 {
                     self.team_components.insert(actor, component);
                 }
             }
             "AssignedTeamState" if group.ends_with("PlayerState_C") => {
-                let assigned = row
-                    .u32("value_i64")
-                    .context("untyped player AssignedTeamState; use the patched vrfkit")?;
+                let assigned = object_net_guid(&row)
+                    .context("invalid NetGUID for player AssignedTeamState")?;
                 if assigned != 0 {
                     self.assigned_teams
                         .entry(actor)
@@ -340,6 +340,29 @@ impl Evidence {
 
 fn is_bomb_game_state(group: &str) -> bool {
     group.ends_with(".BombGameState_C") || group.ends_with(".BombGameState_C_ClassNetCache")
+}
+
+fn object_net_guid(row: &Row) -> Option<u32> {
+    if !matches!(row.column("value_i64"), Field::Null) {
+        return row.u32("value_i64");
+    }
+
+    // VRFKit can preserve an untyped object reference as Unreal's SerializeIntPacked.
+    let Field::Bytes(payload) = row.column("raw_bits") else {
+        return None;
+    };
+    let bytes = payload.data();
+    if !(1..=5).contains(&bytes.len()) || row.u32("bit_count")? as usize != bytes.len() * 8 {
+        return None;
+    }
+    let mut guid = 0u64;
+    for (index, &byte) in bytes.iter().enumerate() {
+        if (byte & 1 != 0) != (index + 1 < bytes.len()) {
+            return None;
+        }
+        guid |= u64::from(byte >> 1) << (index * 7);
+    }
+    guid.try_into().ok()
 }
 
 fn milliseconds(seconds: f64) -> Option<u32> {
@@ -948,6 +971,27 @@ fn round_deadline(samples: &[(u32, u32)], round: &Round, time: u32) -> Option<u3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn object_net_guid_uses_typed_value_or_a_complete_packed_reference() {
+        let row = |typed, bit_count, raw: &[u8]| {
+            Row::new(vec![
+                ("value_i64".into(), typed),
+                ("bit_count".into(), Field::UInt(bit_count)),
+                ("raw_bits".into(), Field::Bytes(raw.to_vec().into())),
+            ])
+        };
+        assert_eq!(object_net_guid(&row(Field::Long(272), 0, &[])), Some(272));
+        assert_eq!(object_net_guid(&row(Field::Long(0), 16, &[33, 4])), Some(0));
+        assert_eq!(object_net_guid(&row(Field::Null, 16, &[33, 4])), Some(272));
+        assert_eq!(object_net_guid(&row(Field::Null, 15, &[33, 4])), None);
+        assert_eq!(object_net_guid(&row(Field::Null, 8, &[33])), None);
+        assert_eq!(object_net_guid(&row(Field::Null, 16, &[32, 4])), None);
+        assert_eq!(
+            object_net_guid(&row(Field::Null, 40, &[255, 255, 255, 255, 32])),
+            None
+        );
+    }
 
     #[test]
     fn roster_excludes_observer_without_an_agent_or_character() {
